@@ -113,8 +113,10 @@ loginBtn.onclick=()=>signInWithPopup(auth,provider);
 logoutBtn.onclick=()=>signOut(auth);
 
 onAuthStateChanged(auth,user=>{
-if(user){currentUser=user;userInfo.innerText="👋 "+user.displayName;loginBtn.style.display="none";logoutBtn.style.display="block";updateUI();}
-else{currentUser=null;userInfo.innerText="";loginBtn.style.display="block";logoutBtn.style.display="none";}
+currentUser=user;
+if(user){userInfo.innerText="👋 "+user.displayName;loginBtn.style.display="none";logoutBtn.style.display="block";}
+else{userInfo.innerText="";loginBtn.style.display="block";logoutBtn.style.display="none";}
+updateUI();
 });
 
 async function getRuns(){
@@ -123,42 +125,55 @@ const snap=await getDocs(collection(db,"users",currentUser.uid,"runs"));
 return snap.docs.map(d=>({date:d.id,...d.data()}));
 }
 
+async function getGoals(){
+if(!currentUser) return {};
+const snap=await getDocs(collection(db,"users",currentUser.uid,"goals"));
+let goals={};snap.forEach(d=>goals[d.id]=d.data().goal);return goals;
+}
+
 async function saveRun(){
 if(!currentUser) return alert("Đăng nhập trước!");
-await setDoc(doc(db,"users",currentUser.uid,"runs",runDate.value),{
-km:parseFloat(km.value),minutes:parseInt(minutes.value)});
+await setDoc(doc(db,"users",currentUser.uid,"runs",runDate.value),{km:+km.value,minutes:+minutes.value});
 updateUI();
 }
 
 async function saveGoal(){
-await setDoc(doc(db,"users",currentUser.uid,"goals",`${currentYear}-${currentMonth+1}`),{
-goal:parseFloat(goalInput.value)});
+if(!currentUser) return;
+let key=`${currentYear}-${String(currentMonth+1).padStart(2,'0')}`;
+await setDoc(doc(db,"users",currentUser.uid,"goals",key),{goal:+goalInput.value});
 updateUI();
 }
 
 function toggleSection(id){const el=document.getElementById(id);el.style.display=el.style.display==="block"?"none":"block";}
-
 function changeDay(step){const d=new Date(runDate.value);d.setDate(d.getDate()+step);runDate.value=d.toISOString().split('T')[0];}
-
 function changeMonth(step){currentMonth+=step;if(currentMonth<0){currentMonth=11;currentYear--;}if(currentMonth>11){currentMonth=0;currentYear++;}updateUI();}
 
 async function updateUI(){
 if(!currentUser) return;
 monthTitle.innerText=`Tháng ${currentMonth+1}/${currentYear}`;
 const runs=await getRuns();
+const goals=await getGoals();
+const key=`${currentYear}-${String(currentMonth+1).padStart(2,'0')}`;
+const goal=goals[key]||0;
+
 let totalKm=0;
-runs.forEach(r=>{if(r.date.startsWith(`${currentYear}-${String(currentMonth+1).padStart(2,'0')}`)) totalKm+=r.km;});
-progressBar.style.width=Math.min(100,totalKm)+"%";
+runs.forEach(r=>{if(r.date.startsWith(key)) totalKm+=r.km;});
+
+goalSummary.innerText=goal?goal+" km":"Chưa đặt";
+goalProgress.innerHTML=goal?`Đã chạy ${totalKm} km`:"";
+progressBar.style.width=goal?Math.min(100,(totalKm/goal)*100)+"%":"0%";
 
 dots.innerHTML="";
-runs.forEach(r=>{
-const d=document.createElement("div");d.className="dayDot";
-const dot=document.createElement("div");dot.className="dot";dot.style.background="#000";
-dot.onclick=()=>detailBox.innerText=`📅 ${r.date} — 🏃 ${r.km} km — ⏱ ${r.minutes} phút`;
-const num=document.createElement("div");num.className="dayNum";num.innerText=r.date.split("-")[2];
-d.appendChild(dot);d.appendChild(num);dots.appendChild(d);
-});
-
+const days=new Date(currentYear,currentMonth+1,0).getDate();
+for(let d=1;d<=days;d++){
+const dateStr=`${currentYear}-${String(currentMonth+1).padStart(2,'0')}-${String(d).padStart(2,'0')}`;
+const run=runs.find(r=>r.date===dateStr);
+const dayDot=document.createElement("div");dayDot.className="dayDot";
+const dot=document.createElement("div");dot.className="dot";
+if(run){dot.style.background="#000";dot.onclick=()=>detailBox.innerText=`📅 ${run.date} — ${run.km} km — ${run.minutes} phút`;}
+const num=document.createElement("div");num.className="dayNum";num.innerText=d;
+dayDot.appendChild(dot);dayDot.appendChild(num);dots.appendChild(dayDot);
+}
 drawChart(runs);
 }
 
