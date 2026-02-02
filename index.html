@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Nhật ký chạy bộ</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+
+<style>
+body{font-family:Arial;background:linear-gradient(135deg,#4facfe,#00f2fe);margin:0;padding:15px;}
+.box{background:white;border-radius:16px;padding:18px;box-shadow:0 8px 20px rgba(0,0,0,0.15);max-width:420px;margin:auto;}
+input,button{width:100%;padding:12px;margin:8px 0;border-radius:10px;border:1px solid #ddd;font-size:16px;}
+button{background:#4facfe;color:white;font-weight:bold;}
+.dayBar{display:flex;align-items:center;justify-content:space-between;background:#eee;padding:6px 10px;border-radius:12px;margin-bottom:10px;}
+.monthNav{display:flex;justify-content:space-between;align-items:center;margin-top:10px;font-weight:bold;}
+.sectionBox{margin-top:12px;background:#e6f7ff;padding:10px;border-radius:10px;font-weight:bold;}
+.sectionHeader{display:flex;justify-content:space-between;align-items:center;cursor:pointer;}
+.sectionContent{display:none;margin-top:6px;}
+.progressBarWrap{background:#ddd;height:12px;border-radius:10px;margin-top:6px;overflow:hidden;}
+.progressBar{height:100%;background:linear-gradient(90deg,#00c853,#4caf50);width:0%;transition:0.4s;}
+.dots{display:flex;flex-wrap:wrap;gap:10px;margin-top:10px;}
+.dayDot{display:flex;flex-direction:column;align-items:center;width:28px;}
+.dot{width:18px;height:18px;border-radius:50%;background:#ddd;}
+.dayNum{font-size:10px;margin-top:2px;color:#555;}
+#userInfo{font-weight:bold;margin-bottom:6px;}
+</style>
+</head>
+<body>
+
+<div class="box">
+<h2>🏃 Nhật ký chạy bộ</h2>
+
+<button id="loginBtn">Đăng nhập Google</button>
+<button id="logoutBtn" style="display:none;background:#ff4d4d;">Đăng xuất</button>
+<div id="userInfo"></div>
+
+<div class="dayBar">
+<span onclick="changeDay(-1)">◀</span>
+<input type="date" id="runDate">
+<span onclick="changeDay(1)">▶</span>
+</div>
+
+<input type="number" id="km" placeholder="Số km">
+<input type="number" id="minutes" placeholder="Số phút chạy">
+<button onclick="saveRun()">Lưu</button>
+
+<div class="monthNav">
+<span onclick="changeMonth(-1)">◀</span>
+<span id="monthTitle"></span>
+<span onclick="changeMonth(1)">▶</span>
+</div>
+
+<div class="sectionBox">
+<div class="sectionHeader" onclick="toggleSection('goalContent')">
+<span>🎯 Mục tiêu tháng</span>
+<span id="goalSummary">Chưa đặt</span>
+</div>
+<div class="sectionContent" id="goalContent">
+<input type="number" id="goalInput" placeholder="Nhập mục tiêu km">
+<button onclick="saveGoal()">Lưu mục tiêu</button>
+<div id="goalProgress"></div>
+<div class="progressBarWrap"><div class="progressBar" id="progressBar"></div></div>
+</div>
+</div>
+
+<div class="sectionBox">
+<div class="sectionHeader" onclick="toggleSection('chartContent')">
+<span>📊 Biểu đồ tháng</span><span>Ấn để xem</span>
+</div>
+<div class="sectionContent" id="chartContent">
+<canvas id="runChart"></canvas>
+</div>
+</div>
+
+<div class="sectionBox">
+<div class="sectionHeader" onclick="toggleSection('dotsContent')">
+<span>🔥 Chuỗi tháng</span><span>Ấn để xem</span>
+</div>
+<div class="sectionContent" id="dotsContent">
+<div class="dots" id="dots"></div>
+<div id="detailBox">Chọn ngày để xem chi tiết</div>
+</div>
+</div>
+</div>
+
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-app.js";
+import { getFirestore, doc, setDoc, getDocs, collection }
+from "https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore.js";
+import { getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged }
+from "https://www.gstatic.com/firebasejs/10.7.1/firebase-auth.js";
+
+const firebaseConfig = {
+  apiKey: "AIzaSyDKTyPIizkUeqmBWBl6ifA-EnheaBSNEa4",
+  authDomain: "runnnn-41d0e.firebaseapp.com",
+  projectId: "runnnn-41d0e",
+  storageBucket: "runnnn-41d0e.firebasestorage.app",
+  messagingSenderId: "891875134784",
+  appId: "1:891875134784:web:e823a1141b8fbd5198fea5"
+};
+
+const app = initializeApp(firebaseConfig);
+const db = getFirestore(app);
+const auth = getAuth(app);
+const provider = new GoogleAuthProvider();
+
+let currentUser=null;
+let chart;
+let currentMonth=new Date().getMonth();
+let currentYear=new Date().getFullYear();
+
+loginBtn.onclick=()=>signInWithPopup(auth,provider);
+logoutBtn.onclick=()=>signOut(auth);
+
+onAuthStateChanged(auth,user=>{
+if(user){currentUser=user;userInfo.innerText="👋 "+user.displayName;loginBtn.style.display="none";logoutBtn.style.display="block";updateUI();}
+else{currentUser=null;userInfo.innerText="";loginBtn.style.display="block";logoutBtn.style.display="none";}
+});
+
+async function getRuns(){
+if(!currentUser) return [];
+const snap=await getDocs(collection(db,"users",currentUser.uid,"runs"));
+return snap.docs.map(d=>({date:d.id,...d.data()}));
+}
+
+async function saveRun(){
+if(!currentUser) return alert("Đăng nhập trước!");
+await setDoc(doc(db,"users",currentUser.uid,"runs",runDate.value),{
+km:parseFloat(km.value),minutes:parseInt(minutes.value)});
+updateUI();
+}
+
+async function saveGoal(){
+await setDoc(doc(db,"users",currentUser.uid,"goals",`${currentYear}-${currentMonth+1}`),{
+goal:parseFloat(goalInput.value)});
+updateUI();
+}
+
+function toggleSection(id){const el=document.getElementById(id);el.style.display=el.style.display==="block"?"none":"block";}
+
+function changeDay(step){const d=new Date(runDate.value);d.setDate(d.getDate()+step);runDate.value=d.toISOString().split('T')[0];}
+
+function changeMonth(step){currentMonth+=step;if(currentMonth<0){currentMonth=11;currentYear--;}if(currentMonth>11){currentMonth=0;currentYear++;}updateUI();}
+
+async function updateUI(){
+if(!currentUser) return;
+monthTitle.innerText=`Tháng ${currentMonth+1}/${currentYear}`;
+const runs=await getRuns();
+let totalKm=0;
+runs.forEach(r=>{if(r.date.startsWith(`${currentYear}-${String(currentMonth+1).padStart(2,'0')}`)) totalKm+=r.km;});
+progressBar.style.width=Math.min(100,totalKm)+"%";
+
+dots.innerHTML="";
+runs.forEach(r=>{
+const d=document.createElement("div");d.className="dayDot";
+const dot=document.createElement("div");dot.className="dot";dot.style.background="#000";
+dot.onclick=()=>detailBox.innerText=`📅 ${r.date} — 🏃 ${r.km} km — ⏱ ${r.minutes} phút`;
+const num=document.createElement("div");num.className="dayNum";num.innerText=r.date.split("-")[2];
+d.appendChild(dot);d.appendChild(num);dots.appendChild(d);
+});
+
+drawChart(runs);
+}
+
+function drawChart(runs){
+let labels=[],data=[];
+runs.forEach(r=>{labels.push(r.date);data.push(r.km);});
+if(chart) chart.destroy();
+chart=new Chart(runChart,{type:'bar',data:{labels,datasets:[{data,backgroundColor:'#4facfe'}]},options:{plugins:{legend:{display:false}}}});
+}
+
+runDate.value=new Date().toISOString().split('T')[0];
+</script>
+</body>
+</html>
